@@ -166,7 +166,7 @@ docker compose up -d
 
 ### 5.3 更新通道与回退
 
-compose 管理的容器的更新自动走 compose 通道：`docker compose up -d --force-recreate --no-deps <service>` —— 只重建目标服务、不触碰同项目其他容器、compose labels 与配置保持一致不产生漂移。文件不可读或面板内没有 compose 命令时，**自动回退 API 重建通道**并在更新进度里明确提示（功能不中断，但文件改动不生效），按「Compose」页的挂载引导补齐目录即可恢复；compose 命令真正执行失败则按错误返回、不回退。非 compose 容器不受影响，始终走原有通道。
+compose 管理的容器的更新自动走 compose 通道：`docker compose up -d --force-recreate --no-deps <service>` —— 只重建目标服务、不触碰同项目其他容器、compose labels 与配置保持一致不产生漂移。文件不可读或面板内没有 compose 命令时，**自动回退 API 重建通道**并在更新进度里明确提示（功能不中断，但文件改动不生效），按「Compose」页的挂载引导补齐目录即可恢复；compose 命令真正执行失败则按错误返回、不回退。非 compose 容器不受影响，始终走原有通道。旧镜像清理 / 快照策略同样适用于 compose 通道：更新完成后按设置处理旧镜像，并在更新进度与统计里体现。
 
 ### 5.4 部署要求
 

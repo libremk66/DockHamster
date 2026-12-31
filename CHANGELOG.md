@@ -2,6 +2,18 @@
 
 本项目的用户可见变更记录。版本号以仓库根目录 `version` 文件为准。
 
+## v1.8.3 — 2026-12-31
+
+### 修复
+
+- Compose 管理的容器更新后，旧镜像清理 / 快照策略现在与普通容器一致生效（此前更新记录里清理计数恒为 0，快照也不会生成）。
+
+### 升级说明
+
+- 无破坏性变更，无数据库 / 迁移。
+- 镜像：`libremk66/dockhamster:v1.8.3`（`latest` 同步更新，多架构 amd64/arm64）。
+- 更新方式：面板内更新 `dockhamster` 容器，或 `docker compose pull && docker compose up -d`。
+
 ## v1.8.2 — 2026-10-31
 
 ### 修复
@@ -41,6 +53,7 @@
 - 镜像：`libremk66/dockhamster:v1.8.1`（`latest` 同步更新，多架构 amd64/arm64）。
 - 更新方式：面板内更新 `dockhamster` 容器，或 `docker compose pull && docker compose up -d`。
 
-[Unreleased]: https://github.com/libremk66/DockHamster/compare/v1.8.2...HEAD
+[Unreleased]: https://github.com/libremk66/DockHamster/compare/v1.8.3...HEAD
+[v1.8.3]: https://github.com/libremk66/DockHamster/compare/v1.8.2...v1.8.3
 [v1.8.2]: https://github.com/libremk66/DockHamster/compare/v1.8.1...v1.8.2
 [v1.8.1]: https://github.com/libremk66/DockHamster/compare/v1.8.0...v1.8.1
