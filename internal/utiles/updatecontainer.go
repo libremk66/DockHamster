@@ -99,11 +99,12 @@ func updateContainerCore(serviceContext *svc.ServiceContext, id string, name str
 	// 例外：面板侧 compose 环境不可用（未装 compose 命令 / compose 文件未挂载）→
 	// 回退 API 重建通道，但**显式提示**（不静默：用户可据此补挂载以恢复 compose 通道）。
 	// compose up 真正执行失败（拉取失败/重建失败）仍按错误返回，不回退。
+	// 旧镜像处置（clean/snapshot/keep）由 compose 通道内部完成并返回结果。
 	if meta, mErr := ComposeMetaOfContainer(serviceContext, id); mErr == nil && meta.IsManaged {
 		logx.Infof("容器 %s 由 compose 管理（%s），分流到 compose 更新通道", name, meta.UpdateRef())
-		cerr := UpdateContainerViaCompose(serviceContext, meta, imageNameAndTag, opts.SkipPull, taskID)
+		outcome, cerr := UpdateContainerViaCompose(serviceContext, meta, imageNameAndTag, opts.SkipPull, opts, taskID)
 		if cerr == nil || !errors.Is(cerr, ErrComposeUnavailable) {
-			return OldImageOutcome{}, cerr
+			return outcome, cerr
 		}
 		logx.Infof("容器 %s compose 通道不可用（%v），回退 API 重建", name, cerr)
 		oldTaskProgress.Message = "compose 环境不可用，已回退 API 重建"

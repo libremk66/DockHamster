@@ -23,6 +23,11 @@ const composeExecTimeout = 10 * time.Minute
 // 注意只涵盖"环境不可用"——compose up 真正执行失败仍按错误处理，不回退（避免配置漂移）。
 var ErrComposeUnavailable = errors.New("compose 通道不可用")
 
+// composeUpExec 执行 compose up 的命令入口；抽为变量便于测试替换
+var composeUpExec = func(serviceContext *svc.ServiceContext, meta ComposeMeta, force bool) error {
+	return composeUpService(serviceContext, meta, force)
+}
+
 // composeBinary 探测面板运行环境内可用的 compose 命令；
 // 优先 compose plugin（docker compose），退回独立二进制（docker-compose）
 func composeBinary() (bin string, subcmd []string, err error) {
@@ -178,13 +183,15 @@ func findComposeContainerID(serviceContext *svc.ServiceContext, meta ComposeMeta
 	return "", fmt.Errorf("未找到 compose 容器 %s", meta.UpdateRef())
 }
 
-// UpdateContainerViaCompose 走 compose 通道更新单个容器。
+// UpdateContainerViaCompose 走 compose 通道更新单个容器，返回旧镜像处置结果。
 // skipPull=false：拉新镜像 → compose up 强制重建；skipPull=true：跳过拉取，
 // 仅按 compose 当前配置强制重建（适用改了 compose.yml 让改动生效）。
+// 旧镜像处置（clean / snapshot / keep）与 API 通道一致：重建前记下旧镜像 ID，
+// 重建成功后取新容器镜像 ID，按 opts.resolvePolicy() 走 HandleOldImage。
 // 失败时返回错误；由调用方决定展示（不自动回退 API 重建，避免 compose 配置漂移）。
-func UpdateContainerViaCompose(serviceContext *svc.ServiceContext, meta ComposeMeta, imageNameAndTag string, skipPull bool, taskID string) error {
+func UpdateContainerViaCompose(serviceContext *svc.ServiceContext, meta ComposeMeta, imageNameAndTag string, skipPull bool, opts UpdateOptions, taskID string) (OldImageOutcome, error) {
 	if !meta.IsManaged {
-		return fmt.Errorf("容器不属于任何 compose 项目")
+		return OldImageOutcome{}, fmt.Errorf("容器不属于任何 compose 项目")
 	}
 	setMsg := func(pct int, msg string, done, failed bool) {
 		serviceContext.UpdateProgress(taskID, svc.TaskProgress{
@@ -211,37 +218,68 @@ func UpdateContainerViaCompose(serviceContext *svc.ServiceContext, meta ComposeM
 	// 重建期间容器会短暂消失，让守护模块静默（与 API 通道一致）
 	NoteMaintenance(serviceContext, meta.Service, 15*time.Minute)
 
+	// 重建前记下旧镜像 ID：compose up --force-recreate 会替换容器（旧 ID 将消失），
+	// 重建后无法再回溯。失败不影响更新主流程。
+	oldImageID := ""
+	if oldID, lerr := findComposeContainerID(serviceContext, meta); lerr == nil {
+		if insp, ierr := serviceContext.DockerClient.ContainerInspect(context.Background(), oldID); ierr == nil {
+			oldImageID = insp.Image
+		}
+	}
+
 	if skipPull {
 		setMsg(40, "跳过拉取，按 compose 配置重建", false, false)
 	} else {
 		setMsg(5, "compose 容器，正在拉取新镜像", false, false)
 		if imageNameAndTag != "" {
 			if err := PullImageByRefForTasks(serviceContext, imageNameAndTag, []string{taskID}); err != nil {
-				return fail(25, fmt.Errorf("拉取镜像失败: %w", err))
+				return OldImageOutcome{}, fail(25, fmt.Errorf("拉取镜像失败: %w", err))
 			}
 		}
 	}
 	setMsg(60, fmt.Sprintf("正在 compose 重建 %s", meta.UpdateRef()), false, false)
-	if err := composeUpService(serviceContext, meta, true); err != nil {
-		return fail(80, err)
+	if err := composeUpExec(serviceContext, meta, true); err != nil {
+		return OldImageOutcome{}, fail(80, err)
 	}
 	newID, err := findComposeContainerID(serviceContext, meta)
 	if err != nil {
 		// 容器没找到不一定是失败（可能 service 配置了 profiles 未启动），交由上层展示
 		setMsg(100, "compose 重建完成（未能定位新容器做健康校验）", true, false)
-		return nil
+		return OldImageOutcome{}, nil
 	}
 	setMsg(85, "正在校验新容器运行状态", false, false)
 	healthy, reason := WaitContainerHealthy(serviceContext, newID, func(msg string) {
 		setMsg(88, msg, false, false)
 	})
 	if !healthy {
-		return fail(90, fmt.Errorf("新容器健康校验失败: %s", reason))
+		return OldImageOutcome{}, fail(90, fmt.Errorf("新容器健康校验失败: %s", reason))
+	}
+	// 旧镜像处置：与 API 通道一致（clean / snapshot / keep）；失败不影响更新结果
+	policy := opts.resolvePolicy()
+	outcome := OldImageOutcome{}
+	if policy != "keep" {
+		newImageID := ""
+		if inspNew, ierr := serviceContext.DockerClient.ContainerInspect(context.Background(), newID); ierr == nil {
+			newImageID = inspNew.Image
+		}
+		if policy == "snapshot" {
+			setMsg(92, "正在为旧镜像打快照", false, false)
+		} else {
+			setMsg(92, "正在清理旧镜像", false, false)
+		}
+		outcome = HandleOldImage(serviceContext, policy, meta.Service, oldImageID, newImageID, opts.SnapshotOptions)
+		if outcome.SnapshotRef != "" {
+			logx.Infof("更新 %s：旧镜像已打快照 %s", meta.UpdateRef(), outcome.SnapshotRef)
+		}
 	}
 	action := "更新"
 	if skipPull {
 		action = "重建"
 	}
-	setMsg(100, action+"成功（compose）", true, false)
-	return nil
+	finalMsg := action + "成功（compose）"
+	if outcome.SnapshotRef != "" {
+		finalMsg += " · 已打快照 " + outcome.SnapshotRef
+	}
+	setMsg(100, finalMsg, true, false)
+	return outcome, nil
 }

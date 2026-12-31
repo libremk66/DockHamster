@@ -9,6 +9,9 @@ import (
 	"github.com/libremk66/DockHamster/internal/svc"
 )
 
+// healthCheckPollInterval 健康校验的轮询间隔；抽为变量便于测试加速
+var healthCheckPollInterval = 2 * time.Second
+
 // WaitContainerHealthy 更新后校验新容器是否稳定运行。
 // 通过条件：连续 3 次检查处于运行且未重启；
 // 出现退出 / 重启循环 / OOM / 健康检查 unhealthy 立即判失败；
@@ -18,7 +21,7 @@ func WaitContainerHealthy(svcCtx *svc.ServiceContext, name string, onTick func(s
 	streak := 0
 	maxChecks := 45 // 2s × 45 ≈ 90s 上限
 	for i := 0; i < maxChecks; i++ {
-		time.Sleep(2 * time.Second)
+		time.Sleep(healthCheckPollInterval)
 		ins, err := svcCtx.DockerClient.ContainerInspect(ctx, name)
 		if err != nil {
 			return false, "查询容器状态失败: " + err.Error()
